@@ -4,12 +4,13 @@ A lightweight OpenAI-compatible API wrapper for Gemini Live models. It creates a
 
 ## Supported models
 
+- `gemini-4-live`
 - `gemini-3.8-live`
 - `gemini-3.8-live-extended-thinking`
 - `gemini-3.1-flash-live-preview`
 - `gemini-2.5-flash-native-audio-preview-12-2025`
 
-`reasoning_effort` (`low`, `medium`, `high`) is only accepted by `gemini-3.8-live-extended-thinking`. Other models return a 400 `unsupported_parameter` error.
+`reasoning_effort` (`low`, `medium`, `high`) is only accepted by `gemini-4-live` and `gemini-3.8-live-extended-thinking`. Other models return a 400 `unsupported_parameter` error.
 
 ## Setup
 

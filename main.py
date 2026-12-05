@@ -18,12 +18,13 @@ client = genai.Client(
 )
 
 LIVE_MODELS = [
+    "gemini-4-live",
     "gemini-3.8-live",
     "gemini-3.8-live-extended-thinking",
     "gemini-3.1-flash-live-preview",
     "gemini-2.5-flash-native-audio-preview-12-2025",
 ]
-THINKING_MODELS = {"gemini-3.8-live-extended-thinking"}
+THINKING_MODELS = {"gemini-4-live", "gemini-3.8-live-extended-thinking"}
 REQUEST_TIMEOUT = float(os.environ.get("REQUEST_TIMEOUT", 180))
 CALL_GRACE = 2.0
 EFFORTS = {"low", "medium", "high"}
@@ -32,6 +33,12 @@ DEFAULT_SYSTEM = (
     "You are a headless text-only assistant, NOT a voice bot. "
     "Never output conversational filler or verbal acknowledgments. "
     "Output ONLY the final answer or exact code."
+)
+
+TOOL_SYSTEM = (
+    "You can call the provided functions. When a function is needed to answer, "
+    "call it immediately with the required arguments. Do not announce or describe the call, "
+    "do not say you are checking, and do not answer from memory in that case."
 )
 
 app = FastAPI(title="Gemini Live OpenAI proxy")
@@ -77,13 +84,17 @@ def build(body: dict):
         else:
             turns.append(types.Content(role="user", parts=[types.Part(text=txt)]))
 
+    tools = [t["function"] for t in body.get("tools") or [] if t.get("type") == "function"]
+    use_tools = bool(tools) and body.get("tool_choice") != "none"
+    system_text = "\n".join(system) or DEFAULT_SYSTEM
+    if use_tools:
+        system_text += "\n" + TOOL_SYSTEM
     kwargs = dict(
         response_modalities=["AUDIO"],
         output_audio_transcription=types.AudioTranscriptionConfig(),
-        system_instruction=types.Content(parts=[types.Part(text="\n".join(system) or DEFAULT_SYSTEM)]),
+        system_instruction=types.Content(parts=[types.Part(text=system_text)]),
     )
-    tools = [t["function"] for t in body.get("tools") or [] if t.get("type") == "function"]
-    if tools and body.get("tool_choice") != "none":
+    if use_tools:
         kwargs["tools"] = [types.Tool(function_declarations=[
             types.FunctionDeclaration(
                 name=f["name"],
@@ -92,7 +103,9 @@ def build(body: dict):
             ) for f in tools
         ])]
     if body["model"] in THINKING_MODELS:
-        kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=body.get("reasoning_effort") or "low")
+        # gemini-4-live rejects tool calls unless thinking is minimal.
+        level = "minimal" if use_tools else (body.get("reasoning_effort") or "low")
+        kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=level)
     if body.get("temperature") is not None:
         kwargs["temperature"] = body["temperature"]
     max_tokens = body.get("max_completion_tokens") or body.get("max_tokens")
@@ -180,6 +193,9 @@ async def chat(body: dict):
         if effort not in EFFORTS:
             return error(400, f"Invalid value: '{effort}'. Supported values are: 'low', 'medium', 'high'.",
                          "reasoning_effort", "invalid_value")
+    if body.get("tools") and model == "gemini-3.8-live-extended-thinking":
+        return error(400, "Unsupported parameter: 'tools' is not supported with this model.",
+                     "tools", "unsupported_parameter")
 
     config, turns = build(body)
     cid, created = f"chatcmpl-{uuid.uuid4().hex}", int(time.time())
